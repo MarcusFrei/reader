@@ -59,6 +59,10 @@ android {
 }
 
 dependencies {
+    // Вся логика книг (парсеры, архивы, вёрстка, настройки) — в чистом Kotlin-модуле core.
+    // Его зависимости (jsoup, commons-compress, junrar) попадают в приложение транзитивно.
+    implementation(project(":core"))
+
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.3")
@@ -75,11 +79,5 @@ dependencies {
     ksp("androidx.room:room-compiler:2.6.1")
 
     implementation("androidx.datastore:datastore-preferences:1.1.1")
-    implementation("org.jsoup:jsoup:1.17.2")
     implementation("io.coil-kt:coil-compose:2.6.0")
-
-    // Архивы: 7z (commons-compress + xz для LZMA) и RAR4 (junrar). ZIP — стандартный java.util.zip.
-    implementation("org.apache.commons:commons-compress:1.21")
-    implementation("org.tukaani:xz:1.9")
-    implementation("com.github.junrar:junrar:7.5.5")
 }

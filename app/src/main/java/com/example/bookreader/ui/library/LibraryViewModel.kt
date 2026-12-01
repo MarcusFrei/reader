@@ -3,72 +3,84 @@ package com.example.bookreader.ui.library
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.bookreader.AppContainer
-import com.example.bookreader.data.BookEntity
-import kotlinx.coroutines.flow.MutableSharedFlow
+import com.example.bookreader.core.book.ReadingStatus
+import com.example.bookreader.core.library.FilterOpt
+import com.example.bookreader.core.library.SortOpt
+import com.example.bookreader.core.library.applyQuery
+import com.example.bookreader.core.library.lastRead
+import com.example.bookreader.data.db.BookEntity
+import com.example.bookreader.data.importing.BookImporter
+import com.example.bookreader.data.repository.BookRepository
+import com.example.bookreader.ui.common.toUserMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-enum class SortOpt(val label: String) {
-    ADDED("По дате добавления"),
-    LAST_READ("По последнему чтению"),
-    TITLE("По названию"),
-    AUTHOR("По автору")
-}
+/** Всё, что нужно экрану библиотеки, одним неизменяемым объектом. */
+data class LibraryUiState(
+    val books: List<BookEntity> = emptyList(),
+    val lastRead: BookEntity? = null,
+    val query: String = "",
+    val sort: SortOpt = SortOpt.ADDED,
+    val filter: FilterOpt = FilterOpt.ALL
+)
 
-enum class FilterOpt(val label: String) {
-    ALL("Все"), FAVORITES("Избранное"), READING("Читаю"), FINISHED("Прочитано"), HIDDEN("Скрытые")
-}
+/**
+ * Состояние библиотеки. Данные текут в одну сторону: репозиторий + ввод пользователя → [uiState] → экран.
+ * Экран сообщает о действиях вызовами функций.
+ */
+class LibraryViewModel(
+    private val books: BookRepository,
+    private val importer: BookImporter,
+    private val appScope: CoroutineScope
+) : ViewModel() {
 
-class LibraryViewModel(private val c: AppContainer) : ViewModel() {
-    private val dao = c.db.bookDao()
+    private val query = MutableStateFlow("")
+    private val sort = MutableStateFlow(SortOpt.ADDED)
+    private val filter = MutableStateFlow(FilterOpt.ALL)
 
-    val query = MutableStateFlow("")
-    val sort = MutableStateFlow(SortOpt.ADDED)
-    val filter = MutableStateFlow(FilterOpt.ALL)
-    val messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val uiState: StateFlow<LibraryUiState> = combine(books.observeAll(), query, sort, filter) { all, q, s, f ->
+        LibraryUiState(all.applyQuery(q, f, s), all.lastRead(), q, s, f)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), LibraryUiState())
 
-    private val all = dao.observeAll()
+    // Разовые сообщения («Добавлено книг: 2»); Channel не теряет их, если экран ещё не подписался
+    private val messageChannel = Channel<String>(Channel.BUFFERED)
+    val messages: Flow<String> = messageChannel.receiveAsFlow()
 
-    val books: StateFlow<List<BookEntity>> = combine(all, query, sort, filter) { list, q, so, fi ->
-        var r = when (fi) {
-            FilterOpt.ALL -> list.filter { !it.isHidden }
-            FilterOpt.FAVORITES -> list.filter { it.isFavorite && !it.isHidden }
-            FilterOpt.READING -> list.filter { it.status == "reading" && !it.isHidden }
-            FilterOpt.FINISHED -> list.filter { it.status == "finished" && !it.isHidden }
-            FilterOpt.HIDDEN -> list.filter { it.isHidden }
-        }
-        if (q.isNotBlank()) {
-            r = r.filter { it.title.contains(q, true) || it.author?.contains(q, true) == true }
-        }
-        when (so) {
-            SortOpt.ADDED -> r.sortedByDescending { it.addedAt }
-            SortOpt.LAST_READ -> r.sortedByDescending { it.lastOpenedAt ?: 0L }
-            SortOpt.TITLE -> r.sortedBy { it.title.lowercase() }
-            SortOpt.AUTHOR -> r.sortedBy { (it.author ?: "").lowercase() }
-        }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    fun onQueryChange(value: String) { query.value = value }
+    fun onSortChange(value: SortOpt) { sort.value = value }
+    fun onFilterChange(value: FilterOpt) { filter.value = value }
 
-    /** Quick Resume: последняя открытая книга. */
-    val lastRead: StateFlow<BookEntity?> = all.map { l ->
-        l.filter { !it.isHidden && it.lastOpenedAt != null }.maxByOrNull { it.lastOpenedAt ?: 0L }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
+    /** Импорт идёт в [appScope]: пользователь может уйти с экрана, а книги всё равно должны добавиться. */
     fun import(uris: List<Uri>) {
         if (uris.isEmpty()) return
-        viewModelScope.launch { messages.emit(c.store.importAll(uris)) }
+        appScope.launch {
+            val report = importer.importAll(uris)
+            if (!report.isEmpty) messageChannel.send(report.toUserMessage())
+        }
     }
 
-    fun toggleFavorite(b: BookEntity) = viewModelScope.launch { dao.update(b.copy(isFavorite = !b.isFavorite)) }
-    fun toggleHidden(b: BookEntity) = viewModelScope.launch { dao.update(b.copy(isHidden = !b.isHidden)) }
-    fun setStatus(b: BookEntity, status: String) = viewModelScope.launch { dao.update(b.copy(status = status)) }
-    fun edit(b: BookEntity, title: String, author: String) = viewModelScope.launch {
-        dao.update(b.copy(title = title.ifBlank { b.title }, author = author.ifBlank { null }))
+    fun toggleFavorite(book: BookEntity) = update { books.update(book.copy(isFavorite = !book.isFavorite)) }
+    fun toggleHidden(book: BookEntity) = update { books.update(book.copy(isHidden = !book.isHidden)) }
+    fun setStatus(book: BookEntity, status: ReadingStatus) = update { books.update(book.copy(status = status.id)) }
+    fun delete(book: BookEntity) = update { books.delete(book) }
+
+    fun editInfo(book: BookEntity, title: String, author: String) = update {
+        books.update(book.copy(title = title.ifBlank { book.title }, author = author.ifBlank { null }))
     }
-    fun delete(b: BookEntity) = viewModelScope.launch { c.store.delete(b) }
+
+    private fun update(block: suspend () -> Unit) {
+        viewModelScope.launch { block() }
+    }
+
+    private companion object {
+        const val STOP_TIMEOUT_MS = 5_000L
+    }
 }

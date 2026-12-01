@@ -12,7 +12,7 @@ permissions:
 env:
   # Поднимайте это число вручную при крупных обновлениях (0.3, 0.4 ...).
   # Третья цифра = номер сборки в GitHub, versionCode растёт автоматически по времени.
-  VERSION_BASE: "0.2"
+  VERSION_BASE: "0.3"
 
 jobs:
   build:
@@ -29,11 +29,22 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      # Быстрые JVM-тесты логики (парсеры, архивы, вёрстка страниц, настройки): сборка не пойдёт дальше, если они упали
+      - name: Unit tests (core)
+        run: gradle :core:test --stacktrace
+
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-test-report
+          path: core/build/reports/tests/test
+
       - name: Compute version
         run: echo "APP_VERSION=${VERSION_BASE}.${{ github.run_number }}" >> "$GITHUB_ENV"
 
       - name: Build signed release APK
-        run: gradle assembleRelease --stacktrace
+        run: gradle :app:assembleRelease --stacktrace
 
       - name: Rename APK
         run: cp app/build/outputs/apk/release/app-release.apk "BookReader-${APP_VERSION}.apk"
