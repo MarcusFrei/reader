@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,8 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.bookreader.core.book.BookContent
 import com.example.bookreader.core.book.LanguageDetector
-import com.example.bookreader.core.pagination.Page
-import com.example.bookreader.core.pagination.findPage
+import com.example.bookreader.core.pagination.PageWindow
 import com.example.bookreader.core.settings.AlignOpt
 import com.example.bookreader.core.settings.PageAnim
 import com.example.bookreader.core.settings.ReaderSettings
@@ -54,18 +54,32 @@ import com.example.bookreader.ui.reader.ReaderColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private class PagedLayout(val spec: PageSpec, val pages: List<Page>)
+/** Страницы, сверстанные при конкретных размерах: окно готовых глав и геометрия, по которой оно построено. */
+private class PagedLayout(val spec: PageSpec, val window: PageWindow)
+
+/** Изменяемые ссылки сеанса вёрстки, которые не нужно наблюдать из Compose. */
+private class LayoutSession {
+    var paginator: ProgressivePaginator? = null
+    var pendingJumpBlock: Int? = null
+}
 
 private const val RELAYOUT_DEBOUNCE_MS = 250L
+private const val WINDOW_PUBLISH_INTERVAL_MS = 120L
+private const val PROGRESS_PUBLISH_INTERVAL_MS = 150L
 private const val HEADER_HEIGHT_DP = 30
 private const val FOOTER_HEIGHT_DP = 34
 
 /**
  * Книжное чтение: текст разбит на страницы, страницы листаются свайпом, тапом или кнопками.
- * Вёрстка идёт в фоне; при смене шрифта/полей место чтения сохраняется.
+ *
+ * Вёрстка идёт в фоне и по частям (см. [ProgressivePaginator]): первая страница появляется, как только
+ * сверстана текущая глава, остальное догружается, пока вы читаете. При смене шрифта или полей место чтения сохраняется.
  *
  * @param onLayoutFailed вызывается, если вёрстку страниц выполнить не удалось (оболочка переключит режим)
  */
@@ -79,11 +93,13 @@ fun PagedBody(
     state: BodyState,
     onLayoutFailed: (Throwable) -> Unit
 ) {
-    val density = LocalDensity.current
+    val localDensity = LocalDensity.current
     val scope = rememberCoroutineScope()
     val language = remember(content) { LanguageDetector.detect(content) }
     val turn = remember { PageTurnState(scope) }
+    val session = remember { LayoutSession() }
     val currentOnFailed by rememberUpdatedState(onLayoutFailed)
+    val totalBlocks = content.blocks.size
 
     var layout by remember { mutableStateOf<PagedLayout?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -94,27 +110,36 @@ fun PagedBody(
 
     SideEffect { turn.animation = s.pageAnim }
 
+    // Переход в нужный блок: если он уже в готовых страницах — сразу, иначе его глава верстается в первую очередь
+    val jumpToBlock: (Int) -> Unit = { block ->
+        val window = layout?.window
+        if (window != null && window.containsBlock(block)) {
+            turn.jumpTo(window.findPage(block, 0))
+        } else {
+            session.pendingJumpBlock = block
+            session.paginator?.refocus(block)
+        }
+    }
+
     // Команды оболочки (листание, оглавление, ползунок); при уходе с экрана снимаются
     DisposableEffect(state, turn) {
         state.turn = { turn.turn(it) }
-        state.jumpBlock = { block -> layout?.let { turn.jumpTo(findPage(it.pages, block, 0)) } }
-        state.jumpFraction = { fraction ->
-            val last = turn.pageCount - 1
-            if (last >= 0) turn.jumpTo((fraction * last).roundToInt())
-        }
+        state.jumpBlock = jumpToBlock
+        state.jumpFraction = { fraction -> jumpToBlock((fraction * (totalBlocks - 1)).roundToInt().coerceIn(0, totalBlocks - 1)) }
         onDispose { state.clearCommands() }
     }
 
     // Публикуем позицию чтения наружу и запоминаем якорь
     LaunchedEffect(turn.current, layout) {
-        val pages = layout?.pages ?: return@LaunchedEffect
-        val page = pages.getOrNull(turn.current) ?: return@LaunchedEffect
+        val window = layout?.window ?: return@LaunchedEffect
+        val page = window.pages.getOrNull(turn.current) ?: return@LaunchedEffect
         anchorBlock = page.firstBlock
         anchorChar = page.firstChar
         state.block = page.firstBlock
         state.char = page.firstChar
-        state.fraction = if (pages.size <= 1) 0f else turn.current.toFloat() / (pages.size - 1)
-        state.pageText = "${turn.current + 1} / ${pages.size}"
+        state.fraction = if (totalBlocks <= 1) 0f else page.firstBlock.toFloat() / (totalBlocks - 1)
+        // Общее число страниц известно только когда сверстана вся книга
+        state.pageText = if (window.isComplete) "${turn.current + 1} / ${window.size}" else ""
     }
 
     BoxWithConstraints(
@@ -122,18 +147,59 @@ fun PagedBody(
             .background(colors.bg)
             .windowInsetsPadding(WindowInsets.displayCutout)
     ) {
-        val spec = computeSpec(density, s, constraints.maxWidth, constraints.maxHeight, fontSp, language)
+        val spec = computeSpec(localDensity, s, constraints.maxWidth, constraints.maxHeight, fontSp, language, s.highQualityBreaks)
 
-        // Пересчёт страниц в фоне при любом изменении геометрии
+        // Вёрстка в фоне при любом изменении геометрии (шрифт, поля, поворот экрана)
         LaunchedEffect(spec) {
             if (layout != null) delay(RELAYOUT_DEBOUNCE_MS)
             busy = true
+            progress = 0f
             val startBlock = anchorBlock
             val startChar = anchorChar
+            val paginator = ProgressivePaginator(content, spec.geometry, fonts)
+            session.paginator = paginator
+            var firstWindowOfSession = true
+
+            fun showWindow(window: PageWindow) {
+                val previous = layout?.window
+                layout = PagedLayout(spec, window)
+                when {
+                    firstWindowOfSession -> {
+                        firstWindowOfSession = false
+                        turn.setPages(window.size, window.findPage(startBlock, startChar))
+                    }
+                    // Окно выросло в обе стороны: страница, которую читают, остаётся той же
+                    previous != null && window.firstChapter <= previous.firstChapter && window.lastChapter >= previous.lastChapter ->
+                        turn.grow(window.size, window.indexOfChapter(previous.firstChapter))
+                    // Окно построено заново вокруг другой главы (переход по оглавлению или ползунку)
+                    else -> turn.setPages(window.size, window.findPage(anchorBlock, anchorChar))
+                }
+                session.pendingJumpBlock?.let { target ->
+                    if (window.containsBlock(target)) {
+                        turn.jumpTo(window.findPage(target, 0))
+                        session.pendingJumpBlock = null
+                    }
+                }
+            }
+
             try {
-                val pages = paginateBook(content, spec.geometry, fonts) { progress = it }
-                layout = PagedLayout(spec, pages)
-                turn.setPages(pages.size, findPage(pages, startBlock, startChar))
+                // Страницы показываем по мере готовности, но не чаще раза в ~120 мс, чтобы не перегружать интерфейс
+                val windowCollector = launch {
+                    paginator.windows.filterNotNull().conflate().collect { window ->
+                        showWindow(window)
+                        delay(WINDOW_PUBLISH_INTERVAL_MS)
+                    }
+                }
+                val progressCollector = launch {
+                    paginator.progress.conflate().collect {
+                        progress = it
+                        delay(PROGRESS_PUBLISH_INTERVAL_MS)
+                    }
+                }
+                paginator.run(startBlock)
+                windowCollector.cancel()
+                progressCollector.cancel()
+                paginator.windows.value?.let { showWindow(it) }
                 busy = false
             } catch (e: CancellationException) {
                 throw e // пришла новая геометрия: этот расчёт не нужен, индикатор остаётся
@@ -144,15 +210,16 @@ fun PagedBody(
         }
 
         val current = layout
-        if (current != null && current.pages.isNotEmpty()) {
+        if (current != null && current.window.size > 0) {
             val textColor = colors.fg.toArgb()
             val accentColor = colors.accent.toArgb()
-            val cache = remember(current, textColor, accentColor) {
+            // Кэш раскладок общий для всех окон одной вёрстки: рост окна не сбрасывает уже построенные страницы
+            val cache = remember(current.spec, textColor, accentColor) {
                 LayoutCache(TextLayoutFactory(content, current.spec.geometry, fonts, textColor, accentColor))
             }
             val env = remember(current, cache, colors.bg, colors.fg, colors.accent, s.pageFrame) {
                 PageEnv(
-                    pages = current.pages, spec = current.spec, cache = cache, content = content,
+                    pages = current.window.pages, spec = current.spec, cache = cache, content = content,
                     paper = colors.bg, ink = colors.fg, accent = colors.accent, accentArgb = accentColor,
                     showFrame = s.pageFrame
                 )
@@ -162,7 +229,7 @@ fun PagedBody(
             LaunchedEffect(turn.current, cache) {
                 withContext(Dispatchers.Default) {
                     for (offset in -1..2) {
-                        current.pages.getOrNull(turn.current + offset)?.items?.forEach { cache.get(it.block) }
+                        current.window.pages.getOrNull(turn.current + offset)?.items?.forEach { cache.get(it.block) }
                     }
                 }
             }
@@ -192,9 +259,10 @@ fun PagedBody(
                 color = Color(0xCC000000)
             ) {
                 Text(
-                    "Вёрстка страниц… ${(progress * 100).roundToInt()}%",
+                    "Вёрстка книги… ${(progress * 100).roundToInt()}%",
                     color = Color.White,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
         }
@@ -208,7 +276,8 @@ private fun computeSpec(
     widthPx: Int,
     heightPx: Int,
     fontSp: Float,
-    language: String
+    language: String,
+    highQuality: Boolean
 ): PageSpec = with(density) {
     val marginLeft = s.marginLeft.dp.toPx()
     val marginRight = s.marginRight.dp.toPx()
@@ -231,6 +300,7 @@ private fun computeSpec(
             bold = s.bold,
             justify = s.align == AlignOpt.JUSTIFY,
             dropCap = s.dropCap,
+            highQuality = highQuality,
             lang = language
         ),
         left = (marginLeft + (areaWidth - textWidth) / 2f).toInt(),

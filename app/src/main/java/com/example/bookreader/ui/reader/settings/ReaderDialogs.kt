@@ -23,9 +23,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.bookreader.core.book.ChapterRef
 import com.example.bookreader.core.gestures.Gesture
+import com.example.bookreader.core.gestures.HardwareKey
 import com.example.bookreader.core.gestures.ReaderAction
 import com.example.bookreader.core.gestures.Zone
 import com.example.bookreader.core.gestures.defaultGestures
+import com.example.bookreader.core.gestures.defaultKeyBindings
 import com.example.bookreader.core.settings.ReaderSettings
 import com.example.bookreader.ui.common.label
 
@@ -48,41 +50,82 @@ fun TocDialog(chapters: List<ChapterRef>, onPick: (blockIndex: Int) -> Unit, onD
     )
 }
 
-/** Редактор таблицы «зона × жест → действие». */
+/**
+ * Расширенные настройки: что делает каждое касание экрана и каждая кнопка устройства.
+ * Касания и кнопки хранятся в настройках как таблицы «что нажали → действие».
+ */
 @Composable
-fun GestureDialog(settings: ReaderSettings, onChange: SettingsChange, onDismiss: () -> Unit) {
+fun AdvancedSettingsDialog(settings: ReaderSettings, onChange: SettingsChange, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Жесты") },
+        title = { Text("Расширенные настройки") },
         text = {
             LazyColumn {
+                item(key = "hint") {
+                    Text(
+                        "Выберите действие для каждого касания и каждой кнопки. «Нет действия» — ничего не происходит. " +
+                            "Если убрать все способы открыть меню, центр экрана всё равно будет его показывать.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                item(key = "touch-title") { GroupTitle("Касания экрана") }
                 Zone.entries.forEach { zone ->
                     item(key = zone.name) {
                         Text(
-                            zone.label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall,
-                            modifier = Modifier.padding(top = 12.dp)
+                            zone.label, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.padding(top = 10.dp)
                         )
                     }
                     Gesture.entries.forEach { gesture ->
                         item(key = "${zone.name}|${gesture.name}") { GestureRow(zone, gesture, settings, onChange) }
                     }
                 }
+                item(key = "keys-title") { GroupTitle("Кнопки устройства") }
+                HardwareKey.entries.forEach { key ->
+                    item(key = "key-${key.name}") { KeyRow(key, settings, onChange) }
+                }
             }
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Готово") } },
         dismissButton = {
-            TextButton(onClick = { onChange { it.copy(gestures = defaultGestures()) } }) { Text("Сбросить") }
+            TextButton(onClick = {
+                onChange { it.copy(gestures = defaultGestures(), keyBindings = defaultKeyBindings()) }
+            }) { Text("Сбросить") }
         }
     )
 }
 
 @Composable
+private fun GroupTitle(title: String) {
+    Text(
+        title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = 18.dp)
+    )
+}
+
+@Composable
 private fun GestureRow(zone: Zone, gesture: Gesture, settings: ReaderSettings, onChange: SettingsChange) {
-    var open by remember { mutableStateOf(false) }
-    val current = settings.actionFor(zone, gesture)
     val options = ReaderAction.entries.filter { it.isAllowedFor(gesture) }
+    ActionRow(gesture.label, settings.actionFor(zone, gesture), options) { action ->
+        onChange { it.withGesture(zone, gesture, action) }
+    }
+}
+
+@Composable
+private fun KeyRow(key: HardwareKey, settings: ReaderSettings, onChange: SettingsChange) {
+    val options = ReaderAction.entries.filter { it.isAllowedFor(Gesture.TAP) } // кнопка — это «нажатие»
+    ActionRow(key.label, settings.actionForKey(key), options) { action ->
+        onChange { it.withKeyAction(key, action) }
+    }
+}
+
+/** Строка «что нажали — действие» с выпадающим списком действий. */
+@Composable
+private fun ActionRow(title: String, current: ReaderAction, options: List<ReaderAction>, onPick: (ReaderAction) -> Unit) {
+    var open by remember { mutableStateOf(false) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(gesture.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         Box {
             TextButton(onClick = { open = true }) { Text(current.label) }
             DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -90,7 +133,7 @@ private fun GestureRow(zone: Zone, gesture: Gesture, settings: ReaderSettings, o
                     DropdownMenuItem(
                         text = { Text(action.label) },
                         onClick = {
-                            onChange { it.withGesture(zone, gesture, action) }
+                            onPick(action)
                             open = false
                         }
                     )

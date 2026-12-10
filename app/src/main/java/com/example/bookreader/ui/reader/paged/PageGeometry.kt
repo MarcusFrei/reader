@@ -16,6 +16,7 @@ data class PageGeometry(
     val bold: Boolean,
     val justify: Boolean,
     val dropCap: Boolean,
+    val highQuality: Boolean,
     val lang: String
 ) {
     fun toPaginationConfig() = PaginationConfig(

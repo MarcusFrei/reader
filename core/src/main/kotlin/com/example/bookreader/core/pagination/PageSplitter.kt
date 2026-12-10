@@ -42,32 +42,43 @@ class Page(val items: List<PageItem>) {
 }
 
 /**
- * Разбивает книгу на страницы. Правила вёрстки:
+ * Разбивает на страницы блоки диапазона [range] (обычно — одна глава). Диапазон всегда начинается с новой страницы.
+ * Правила вёрстки:
  *  - строки никогда не режутся пополам;
  *  - у абзаца не остаётся одиночных строк в начале/конце страницы (сироты и вдовы);
- *  - заголовок не остаётся один внизу страницы;
- *  - новая глава начинается с новой страницы.
+ *  - заголовок не остаётся один внизу страницы.
+ *
+ * Так как каждая глава начинается с новой страницы, главы верстаются независимо друг от друга —
+ * это позволяет показать нужное место книги сразу и верстать остальное в фоне и параллельно.
  *
  * @param checkpoint вызывается периодически с долей выполненной работы; может бросить исключение для отмены.
  */
 fun paginate(
     blocks: List<Block>,
-    chapterStarts: Set<Int>,
+    range: IntRange,
     config: PaginationConfig,
     layouts: LayoutProvider,
     checkpoint: (Float) -> Unit = {}
 ): List<Page> {
     val builder = PageBuilder(config)
-    for (i in blocks.indices) {
-        if ((i and CHECKPOINT_MASK) == 0) checkpoint(i.toFloat() / blocks.size)
+    val size = (range.last - range.first + 1).coerceAtLeast(1)
+    for (i in range) {
+        if (((i - range.first) and CHECKPOINT_MASK) == 0) checkpoint((i - range.first).toFloat() / size)
         val layout = layouts.layoutFor(i)
-        if (blocks[i].heading) {
-            builder.placeHeading(i, layout, isChapterStart = i in chapterStarts)
-        } else {
-            builder.placeParagraph(i, layout)
-        }
+        if (blocks[i].heading) builder.placeHeading(i, layout) else builder.placeParagraph(i, layout)
     }
     return builder.finish()
+}
+
+/** Вся книга подряд: главы верстаются по очереди (эталон для проверки независимой вёрстки глав). */
+fun paginateAll(
+    blocks: List<Block>,
+    ranges: ChapterRanges,
+    config: PaginationConfig,
+    layouts: LayoutProvider,
+    checkpoint: (Float) -> Unit = {}
+): List<Page> = (0 until ranges.count).flatMap { chapter ->
+    paginate(blocks, ranges.rangeOf(chapter), config, layouts, checkpoint)
 }
 
 private const val CHECKPOINT_MASK = 63
@@ -115,9 +126,8 @@ private class PageBuilder(private val cfg: PaginationConfig) {
         y += height
     }
 
-    fun placeHeading(block: Int, layout: ParagraphLayout, isChapterStart: Boolean) {
+    fun placeHeading(block: Int, layout: ParagraphLayout) {
         val height = layout.height.toFloat()
-        if (!isEmpty && isChapterStart) newPage()
         var top = if (isEmpty) 0f else cfg.headingTop
         // Заголовок и хотя бы пара строк следующего абзаца должны поместиться вместе
         if (!isEmpty && y + top + height + cfg.headingBottom + cfg.lineEstimate * 2 > cfg.pageHeight) {

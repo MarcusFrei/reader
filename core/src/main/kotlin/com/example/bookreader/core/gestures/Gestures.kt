@@ -25,16 +25,28 @@ enum class ReaderAction(val continuous: Boolean = false) {
 
 fun gestureKey(zone: Zone, gesture: Gesture): String = "${zone.name}|${gesture.name}"
 
+/**
+ * Касания по умолчанию: левая сторона экрана листает назад, правая — вперёд, неважно, в какой части стороны.
+ * Единственное исключение — касание по центру: оно показывает меню (иначе до настроек не добраться).
+ * Всё остальное не назначено и настраивается в «Расширенных настройках».
+ */
 fun defaultGestures(): Map<String, String> = mapOf(
-    gestureKey(Zone.LEFT_EDGE, Gesture.VERTICAL_DRAG) to ReaderAction.BRIGHTNESS.name,
-    gestureKey(Zone.RIGHT_EDGE, Gesture.VERTICAL_DRAG) to ReaderAction.FONT_SIZE.name,
     gestureKey(Zone.LEFT_EDGE, Gesture.TAP) to ReaderAction.PREV_PAGE.name,
     gestureKey(Zone.LEFT, Gesture.TAP) to ReaderAction.PREV_PAGE.name,
     gestureKey(Zone.CENTER, Gesture.TAP) to ReaderAction.TOGGLE_UI.name,
-    gestureKey(Zone.CENTER, Gesture.DOUBLE_TAP) to ReaderAction.ZOOM_TOGGLE.name,
-    gestureKey(Zone.CENTER, Gesture.LONG_PRESS) to ReaderAction.OPEN_SETTINGS.name,
     gestureKey(Zone.RIGHT, Gesture.TAP) to ReaderAction.NEXT_PAGE.name,
     gestureKey(Zone.RIGHT_EDGE, Gesture.TAP) to ReaderAction.NEXT_PAGE.name
+)
+
+/** Физические кнопки устройства, которыми можно управлять читалкой. */
+enum class HardwareKey { VOLUME_UP, VOLUME_DOWN, PAGE_UP, PAGE_DOWN }
+
+/** Кнопки по умолчанию: громкость и страничные кнопки листают книгу. */
+fun defaultKeyBindings(): Map<String, String> = mapOf(
+    HardwareKey.VOLUME_UP.name to ReaderAction.PREV_PAGE.name,
+    HardwareKey.VOLUME_DOWN.name to ReaderAction.NEXT_PAGE.name,
+    HardwareKey.PAGE_UP.name to ReaderAction.PREV_PAGE.name,
+    HardwareKey.PAGE_DOWN.name to ReaderAction.NEXT_PAGE.name
 )
 
 /** По горизонтальной координате касания определяет зону экрана. */

@@ -1,6 +1,7 @@
 package com.example.bookreader.ui.common
 
 import com.example.bookreader.core.gestures.Gesture
+import com.example.bookreader.core.gestures.HardwareKey
 import com.example.bookreader.core.gestures.ReaderAction
 import com.example.bookreader.core.gestures.Zone
 import com.example.bookreader.core.library.FilterOpt
@@ -11,6 +12,7 @@ import com.example.bookreader.core.settings.OrientationOpt
 import com.example.bookreader.core.settings.PageAnim
 import com.example.bookreader.core.settings.ScrollMode
 import com.example.bookreader.core.settings.ThemeOpt
+import com.example.bookreader.core.settings.VolumeKeyMode
 import com.example.bookreader.core.settings.WidthOpt
 
 /**
@@ -71,11 +73,26 @@ val PageAnim.label: String
 
 val Zone.label: String
     get() = when (this) {
-        Zone.LEFT_EDGE -> "Левый край"
-        Zone.LEFT -> "Левая часть"
-        Zone.CENTER -> "Центр"
-        Zone.RIGHT -> "Правая часть"
-        Zone.RIGHT_EDGE -> "Правый край"
+        Zone.LEFT_EDGE -> "Левый край (узкая полоса)"
+        Zone.LEFT -> "Левая часть экрана"
+        Zone.CENTER -> "Центр экрана"
+        Zone.RIGHT -> "Правая часть экрана"
+        Zone.RIGHT_EDGE -> "Правый край (узкая полоса)"
+    }
+
+val HardwareKey.label: String
+    get() = when (this) {
+        HardwareKey.VOLUME_UP -> "Громкость ▲ (вверх)"
+        HardwareKey.VOLUME_DOWN -> "Громкость ▼ (вниз)"
+        HardwareKey.PAGE_UP -> "Страничная кнопка «назад» / стрелка влево"
+        HardwareKey.PAGE_DOWN -> "Страничная кнопка «вперёд» / стрелка вправо"
+    }
+
+val VolumeKeyMode.label: String
+    get() = when (this) {
+        VolumeKeyMode.OFF -> "Не листают"
+        VolumeKeyMode.UP_PREVIOUS -> "▲ назад, ▼ вперёд"
+        VolumeKeyMode.UP_NEXT -> "▲ вперёд, ▼ назад"
     }
 
 val Gesture.label: String

@@ -24,7 +24,8 @@ class PageSplitterTest {
         cfg: PaginationConfig = config
     ): List<Page> {
         val blocks = lines.mapIndexed { i, _ -> Block("block $i", heading = i in headings) }
-        return paginate(blocks, chapterStarts, cfg, LayoutProvider { FakeLayout(lines[it]) })
+        val ranges = ChapterRanges.from(chapterStarts, blocks.size)
+        return paginateAll(blocks, ranges, cfg, LayoutProvider { FakeLayout(lines[it]) })
     }
 
     private fun Page.lineCounts() = items.map { it.endLine - it.startLine }
@@ -152,12 +153,12 @@ class PageSplitterTest {
     @Test fun `checkpoint is called with growing progress and can cancel the work`() {
         val blocks = List(200) { Block("b$it") }
         val seen = ArrayList<Float>()
-        paginate(blocks, emptySet(), config, LayoutProvider { FakeLayout(1) }) { seen += it }
+        paginate(blocks, blocks.indices, config, LayoutProvider { FakeLayout(1) }) { seen += it }
         assertTrue(seen.size >= 3)
         assertEquals(seen.sorted(), seen)
 
         try {
-            paginate(blocks, emptySet(), config, LayoutProvider { FakeLayout(1) }) { throw IllegalStateException("cancelled") }
+            paginate(blocks, blocks.indices, config, LayoutProvider { FakeLayout(1) }) { throw IllegalStateException("cancelled") }
             fail("must propagate cancellation")
         } catch (e: IllegalStateException) {
             assertEquals("cancelled", e.message)

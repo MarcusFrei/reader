@@ -27,6 +27,7 @@ import com.example.bookreader.core.settings.ReaderSettings
 import com.example.bookreader.core.settings.ScrollMode
 import com.example.bookreader.core.settings.ThemeOpt
 import com.example.bookreader.core.util.isInTimeRange
+import com.example.bookreader.device.HardwareKeyDispatcher
 import com.example.bookreader.ui.common.findActivity
 import com.example.bookreader.ui.reader.chrome.ExitGuard
 import com.example.bookreader.ui.reader.chrome.HintBadge
@@ -41,7 +42,8 @@ import com.example.bookreader.ui.reader.gestures.tapZones
 import com.example.bookreader.ui.reader.paged.FontSet
 import com.example.bookreader.ui.reader.paged.PagedBody
 import com.example.bookreader.ui.reader.scroll.ScrollBody
-import com.example.bookreader.ui.reader.settings.GestureDialog
+import com.example.bookreader.ui.reader.settings.AdvancedSettingsDialog
+import com.example.bookreader.ui.reader.settings.ReaderOnlyOptions
 import com.example.bookreader.ui.reader.settings.SettingsSheet
 import com.example.bookreader.ui.reader.settings.TocDialog
 import com.example.bookreader.ui.reader.system.ApplyBrightness
@@ -54,7 +56,7 @@ import com.example.bookreader.ui.reader.system.rememberMinuteOfDay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 
-private enum class ReaderDialog { SETTINGS, GESTURES, TOC }
+private enum class ReaderDialog { SETTINGS, ADVANCED, TOC }
 
 private const val SAVE_POSITION_DEBOUNCE_MS = 600L
 private const val ZOOM_FACTOR = 1.4f
@@ -71,6 +73,7 @@ internal fun ReaderShell(
     hasBookSettings: Boolean,
     title: String,
     fonts: FontSet,
+    keys: HardwareKeyDispatcher,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -131,6 +134,22 @@ internal fun ReaderShell(
         }
     }
 
+    // Физические кнопки (громкость, страничные кнопки): листают, пока открыта читалка и нет диалога
+    val currentOnAction by rememberUpdatedState(onAction)
+    val currentDialog by rememberUpdatedState(dialog)
+    DisposableEffect(keys) {
+        val unregister = keys.register { key ->
+            val action = currentSettings.actionForKey(key)
+            if (currentDialog != null || action == ReaderAction.NONE) {
+                false
+            } else {
+                currentOnAction(action)
+                true
+            }
+        }
+        onDispose { unregister() }
+    }
+
     Box(
         Modifier.fillMaxSize()
             .background(colors.bg)
@@ -168,15 +187,17 @@ internal fun ReaderShell(
     when (dialog) {
         ReaderDialog.SETTINGS -> SettingsSheet(
             settings = settings,
-            perBook = hasBookSettings,
-            sleepMinutes = sleepTimer.minutes,
+            readerOnly = ReaderOnlyOptions(
+                perBook = hasBookSettings,
+                onPerBookChange = { vm.setBookSettingsEnabled(it) },
+                sleepMinutes = sleepTimer.minutes,
+                onSleepChange = { if (it == 0) sleepTimer.cancel() else sleepTimer.start(it) }
+            ),
             onDismiss = { dialog = null },
             onChange = { change -> vm.updateSettings(change) },
-            onPerBookChange = { vm.setBookSettingsEnabled(it) },
-            onSleepChange = { if (it == 0) sleepTimer.cancel() else sleepTimer.start(it) },
-            onOpenGestures = { dialog = ReaderDialog.GESTURES }
+            onOpenAdvanced = { dialog = ReaderDialog.ADVANCED }
         )
-        ReaderDialog.GESTURES -> GestureDialog(
+        ReaderDialog.ADVANCED -> AdvancedSettingsDialog(
             settings = settings,
             onChange = { change -> vm.updateSettings(change) },
             onDismiss = { dialog = ReaderDialog.SETTINGS }

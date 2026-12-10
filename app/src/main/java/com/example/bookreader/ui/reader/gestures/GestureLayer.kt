@@ -33,7 +33,7 @@ fun Modifier.tapZones(settings: ReaderSettings, onAction: (ReaderAction) -> Unit
     return pointerInput(hasDoubleTap) {
         val width = size.width.toFloat()
         fun run(at: Offset, gesture: Gesture) =
-            currentOnAction(currentSettings.actionFor(zoneOf(at.x, width), gesture))
+            currentOnAction(currentSettings.resolvedAction(zoneOf(at.x, width), gesture))
 
         detectTapGestures(
             onTap = { run(it, Gesture.TAP) },

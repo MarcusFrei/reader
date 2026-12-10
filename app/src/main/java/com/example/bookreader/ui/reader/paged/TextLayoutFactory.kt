@@ -83,7 +83,8 @@ class TextLayoutFactory(
             .setLineSpacing(0f, g.lineMult)
             .setIncludePad(false)
             .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NORMAL)
-            .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+            // Быстрый «жадный» разбор строк в разы быстрее оптимального; улучшенный включается в настройках
+            .setBreakStrategy(if (g.highQuality) Layout.BREAK_STRATEGY_HIGH_QUALITY else Layout.BREAK_STRATEGY_SIMPLE)
         if (g.justify && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             builder.setJustificationMode(Layout.JUSTIFICATION_MODE_INTER_WORD)
         }

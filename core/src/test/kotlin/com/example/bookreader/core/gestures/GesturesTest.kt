@@ -33,6 +33,13 @@ class GesturesTest {
         }
     }
 
+    @Test fun `default key bindings only use discrete actions`() {
+        for ((key, value) in defaultKeyBindings()) {
+            assertTrue(key, HardwareKey.entries.any { it.name == key })
+            assertTrue("$key → $value", ReaderAction.valueOf(value).isAllowedFor(Gesture.TAP))
+        }
+    }
+
     @Test fun `gesture keys are unique per zone and gesture`() {
         val keys = Zone.entries.flatMap { z -> Gesture.entries.map { g -> gestureKey(z, g) } }
         assertEquals(keys.size, keys.toSet().size)

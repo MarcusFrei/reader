@@ -1,17 +1,26 @@
 package com.example.bookreader.core.settings
 
 import com.example.bookreader.core.gestures.defaultGestures
+import com.example.bookreader.core.gestures.defaultKeyBindings
 import org.json.JSONObject
 
 /**
  * JSON-кодек настроек. Правила совместимости при обновлениях приложения:
  *  - неизвестные/отсутствующие поля берутся из значений по умолчанию;
  *  - неизвестные значения перечислений заменяются значением по умолчанию;
- *  - повреждённый JSON даёт настройки по умолчанию, а не падение.
+ *  - повреждённый JSON даёт настройки по умолчанию, а не падение;
+ *  - поле "v" — версия формата: если значения по умолчанию меняются так, что должны дойти и до тех, кто уже
+ *    пользовался приложением, версию поднимают и добавляют миграцию в [parse].
+ *
+ * История версий:
+ *  1 — первые версии;
+ *  2 — новые жесты по умолчанию (лево/право листают, остальное не назначено): старые жесты сбрасываются.
  */
 object ReaderSettingsJson {
+    const val CURRENT_VERSION = 2
 
     fun encode(s: ReaderSettings): String = JSONObject().apply {
+        put("v", CURRENT_VERSION)
         put("fontSize", s.fontSize.toDouble())
         put("fontFamily", s.fontFamily.name)
         put("bold", s.bold)
@@ -31,7 +40,9 @@ object ReaderSettingsJson {
         put("pageAnim", s.pageAnim.name)
         put("keepOn", s.keepScreenOn)
         put("exitGuard", s.exitGuard)
+        put("highQuality", s.highQualityBreaks)
         put("gestures", JSONObject(s.gestures))
+        put("keys", JSONObject(s.keyBindings))
     }.toString()
 
     fun decode(json: String?): ReaderSettings {
@@ -41,9 +52,10 @@ object ReaderSettingsJson {
 
     private fun parse(o: JSONObject): ReaderSettings {
         val d = ReaderSettings()
-        val storedGestures = o.optJSONObject("gestures")?.let { g ->
-            g.keys().asSequence().map { it.toString() }.associateWith { key -> g.getString(key) }
-        }
+        val version = o.optInt("v", 1)
+        // Миграция 1 → 2: жесты прежней версии не переносим, чтобы заработали новые значения по умолчанию
+        val storedGestures = if (version < 2) null else o.stringMap("gestures")
+        val storedKeys = o.stringMap("keys")
         return ReaderSettings(
             fontSize = o.optDouble("fontSize", d.fontSize.toDouble()).toFloat(),
             fontFamily = o.enumOr("fontFamily", d.fontFamily),
@@ -69,9 +81,14 @@ object ReaderSettingsJson {
             pageAnim = o.enumOr("pageAnim", d.pageAnim),
             keepScreenOn = o.optBoolean("keepOn", d.keepScreenOn),
             exitGuard = o.optBoolean("exitGuard", d.exitGuard),
-            gestures = if (storedGestures != null) defaultGestures() + storedGestures else defaultGestures()
+            highQualityBreaks = o.optBoolean("highQuality", d.highQualityBreaks),
+            gestures = if (storedGestures != null) defaultGestures() + storedGestures else defaultGestures(),
+            keyBindings = if (storedKeys != null) defaultKeyBindings() + storedKeys else defaultKeyBindings()
         )
     }
+
+    private fun JSONObject.stringMap(key: String): Map<String, String>? =
+        optJSONObject(key)?.let { obj -> obj.keys().asSequence().map { it.toString() }.associateWith { k -> obj.getString(k) } }
 
     private inline fun <reified E : Enum<E>> JSONObject.enumOr(key: String, default: E): E =
         runCatching { enumValueOf<E>(getString(key)) }.getOrDefault(default)

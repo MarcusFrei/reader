@@ -8,9 +8,11 @@ import com.example.bookreader.core.library.FilterOpt
 import com.example.bookreader.core.library.SortOpt
 import com.example.bookreader.core.library.applyQuery
 import com.example.bookreader.core.library.lastRead
+import com.example.bookreader.core.settings.ReaderSettings
 import com.example.bookreader.data.db.BookEntity
 import com.example.bookreader.data.importing.BookImporter
 import com.example.bookreader.data.repository.BookRepository
+import com.example.bookreader.data.repository.SettingsRepository
 import com.example.bookreader.ui.common.toUserMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -39,6 +41,7 @@ data class LibraryUiState(
 class LibraryViewModel(
     private val books: BookRepository,
     private val importer: BookImporter,
+    private val settingsRepository: SettingsRepository,
     private val appScope: CoroutineScope
 ) : ViewModel() {
 
@@ -49,6 +52,15 @@ class LibraryViewModel(
     val uiState: StateFlow<LibraryUiState> = combine(books.observeAll(), query, sort, filter) { all, q, s, f ->
         LibraryUiState(all.applyQuery(q, f, s), all.lastRead(), q, s, f)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), LibraryUiState())
+
+    /** Общие настройки чтения (для всех книг); их можно менять прямо из библиотеки. */
+    val settings: StateFlow<ReaderSettings> = settingsRepository.settings
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), ReaderSettings())
+
+    /** Запись идёт в [appScope], чтобы изменение не потерялось, если экран закроют сразу после него. */
+    fun updateSettings(transform: (ReaderSettings) -> ReaderSettings) {
+        appScope.launch { settingsRepository.update(transform) }
+    }
 
     // Разовые сообщения («Добавлено книг: 2»); Channel не теряет их, если экран ещё не подписался
     private val messageChannel = Channel<String>(Channel.BUFFERED)

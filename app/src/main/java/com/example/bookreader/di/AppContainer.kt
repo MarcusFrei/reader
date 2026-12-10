@@ -11,6 +11,7 @@ import com.example.bookreader.data.repository.DataStoreSettingsRepository
 import com.example.bookreader.data.repository.RoomBookRepository
 import com.example.bookreader.data.repository.SettingsRepository
 import com.example.bookreader.device.DeviceCapabilities
+import com.example.bookreader.device.HardwareKeyDispatcher
 import com.example.bookreader.ui.reader.paged.FontSet
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,9 @@ class AppContainer(app: Application) {
     val settings: SettingsRepository = DataStoreSettingsRepository(app)
     val importer = BookImporter(app, books, storage)
     val capabilities = DeviceCapabilities(app)
+
+    /** Физические кнопки (громкость, страничные кнопки): их обрабатывает открытая читалка. */
+    val hardwareKeys = HardwareKeyDispatcher()
 
     /** Шрифты загружаются один раз на всё приложение, а не при каждом открытии книги. */
     val fonts: FontSet by lazy { FontSet(app) }

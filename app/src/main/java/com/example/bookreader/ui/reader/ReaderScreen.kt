@@ -47,6 +47,7 @@ fun ReaderScreen(bookId: Long, container: AppContainer, onClose: () -> Unit) {
                     hasBookSettings = hasBookSettings,
                     title = book?.title.orEmpty(),
                     fonts = container.fonts,
+                    keys = container.hardwareKeys,
                     onClose = onClose
                 )
             }

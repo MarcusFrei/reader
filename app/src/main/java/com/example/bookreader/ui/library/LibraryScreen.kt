@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -59,6 +60,8 @@ import com.example.bookreader.ui.library.components.AboutDialog
 import com.example.bookreader.ui.library.components.BookCard
 import com.example.bookreader.ui.library.components.BookMenuDialog
 import com.example.bookreader.ui.library.components.ContinueCard
+import com.example.bookreader.ui.reader.settings.AdvancedSettingsDialog
+import com.example.bookreader.ui.reader.settings.SettingsSheet
 import com.example.bookreader.ui.theme.OrnamentDivider
 import com.example.bookreader.ui.theme.ParchmentBox
 
@@ -66,12 +69,16 @@ import com.example.bookreader.ui.theme.ParchmentBox
 @Composable
 fun LibraryScreen(container: AppContainer, onOpenBook: (Long) -> Unit) {
     val vm: LibraryViewModel = viewModel(
-        factory = VMFactory { LibraryViewModel(container.books, container.importer, container.appScope) }
+        factory = VMFactory {
+            LibraryViewModel(container.books, container.importer, container.settings, container.appScope)
+        }
     )
     val state by vm.uiState.collectAsState()
+    val readerSettings by vm.settings.collectAsState()
     val snackbar = remember { SnackbarHostState() }
     var menuBook by remember { mutableStateOf<BookEntity?>(null) }
     var showAbout by remember { mutableStateOf(false) }
+    var settingsDialog by remember { mutableStateOf<LibrarySettingsDialog?>(null) }
 
     LaunchedEffect(vm) { vm.messages.collect { snackbar.showSnackbar(it) } }
 
@@ -86,6 +93,7 @@ fun LibraryScreen(container: AppContainer, onOpenBook: (Long) -> Unit) {
                 LibraryHeader(
                     sort = state.sort,
                     onSortChange = vm::onSortChange,
+                    onSettings = { settingsDialog = LibrarySettingsDialog.SETTINGS },
                     onAbout = { showAbout = true }
                 )
             },
@@ -115,10 +123,33 @@ fun LibraryScreen(container: AppContainer, onOpenBook: (Long) -> Unit) {
 
     menuBook?.let { book -> BookMenuDialog(book, vm) { menuBook = null } }
     if (showAbout) AboutDialog { showAbout = false }
+
+    when (settingsDialog) {
+        LibrarySettingsDialog.SETTINGS -> SettingsSheet(
+            settings = readerSettings,
+            readerOnly = null, // из библиотеки меняются общие настройки всех книг
+            onDismiss = { settingsDialog = null },
+            onChange = { change -> vm.updateSettings(change) },
+            onOpenAdvanced = { settingsDialog = LibrarySettingsDialog.ADVANCED }
+        )
+        LibrarySettingsDialog.ADVANCED -> AdvancedSettingsDialog(
+            settings = readerSettings,
+            onChange = { change -> vm.updateSettings(change) },
+            onDismiss = { settingsDialog = LibrarySettingsDialog.SETTINGS }
+        )
+        null -> Unit
+    }
 }
 
+private enum class LibrarySettingsDialog { SETTINGS, ADVANCED }
+
 @Composable
-private fun LibraryHeader(sort: SortOpt, onSortChange: (SortOpt) -> Unit, onAbout: () -> Unit) {
+private fun LibraryHeader(
+    sort: SortOpt,
+    onSortChange: (SortOpt) -> Unit,
+    onSettings: () -> Unit,
+    onAbout: () -> Unit
+) {
     var sortMenuOpen by remember { mutableStateOf(false) }
     Column(Modifier.statusBarsPadding()) {
         Row(
@@ -139,6 +170,9 @@ private fun LibraryHeader(sort: SortOpt, onSortChange: (SortOpt) -> Unit, onAbou
                         )
                     }
                 }
+            }
+            IconButton(onClick = onSettings) {
+                Icon(Icons.Filled.Settings, contentDescription = "Настройки", tint = MaterialTheme.colorScheme.primary)
             }
             IconButton(onClick = onAbout) {
                 Icon(Icons.Filled.Info, contentDescription = "О программе", tint = MaterialTheme.colorScheme.outline)

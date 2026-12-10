@@ -57,6 +57,15 @@ class PageTurnState(private val scope: CoroutineScope) {
         current = startPage.coerceIn(0, (count - 1).coerceAtLeast(0))
     }
 
+    /**
+     * Окно страниц выросло: [shift] страниц добавлено перед текущим окном (текущая страница сдвигается,
+     * но остаётся той же), в конец могли добавиться ещё.
+     */
+    fun grow(newCount: Int, shift: Int) {
+        pageCount = newCount
+        current += shift
+    }
+
     fun jumpTo(page: Int) {
         current = page.coerceIn(0, (pageCount - 1).coerceAtLeast(0))
     }
