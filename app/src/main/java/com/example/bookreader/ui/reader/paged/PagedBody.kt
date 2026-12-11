@@ -191,7 +191,8 @@ fun PagedBody(
                     }
                 }
                 val progressCollector = launch {
-                    paginator.progress.conflate().collect {
+                    // StateFlow сам отдаёт только последнее значение, поэтому conflate() здесь не нужен (и запрещён)
+                    paginator.progress.collect {
                         progress = it
                         delay(PROGRESS_PUBLISH_INTERVAL_MS)
                     }
